@@ -4,6 +4,8 @@ Llama a la aplicacion en el mismo proceso (sin red) con el mismo token del usuar
 la unica que decide que se puede leer o escribir: el MCP no toca la base de datos ni repite sus reglas.
 """
 
+import re
+
 import httpx2
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_access_token
@@ -16,6 +18,9 @@ class ClienteApi:
         )
 
     async def pedir(self, metodo, ruta, *, params=None, cuerpo=None):
+        return (await self._responder(metodo, ruta, params=params, cuerpo=cuerpo)).json()
+
+    async def _responder(self, metodo, ruta, *, params=None, cuerpo=None):
         encabezados = {}
         token = get_access_token()
         if token is not None:
@@ -27,10 +32,16 @@ class ClienteApi:
             raise ToolError("No se pudo consultar Eco: %s" % error) from error
         if respuesta.status_code >= 400:
             raise ToolError(_mensaje_de_error(respuesta))
-        return respuesta.json()
+        return respuesta
 
     async def leer(self, ruta, **params):
         return await self.pedir("GET", ruta, params=params)
+
+    async def descargar(self, ruta, **params):
+        """Un archivo generado por la API: (contenido, tipo, nombre sugerido)."""
+        respuesta = await self._responder("GET", ruta, params=params)
+        nombre = re.search(r'filename="([^"]+)"', respuesta.headers.get("content-disposition", ""))
+        return respuesta.content, respuesta.headers.get("content-type"), nombre and nombre.group(1)
 
     async def crear(self, ruta, cuerpo):
         return await self.pedir("POST", ruta, cuerpo=cuerpo)

@@ -11,6 +11,11 @@ from .nombres import elegir
 SOLO_LECTURA = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 
 Fecha = Annotated[Optional[str], Field(description="Fecha en formato AAAA-MM-DD.")]
+Limite = Annotated[int, Field(ge=1, le=200, description="Cuántos traer (máx. 200).")]
+Pagina = Annotated[int, Field(ge=0, description="Página, empezando en 0.")]
+
+# Al filtrar el historial por subcuenta se recorre por paginas; este tope evita una consulta sin fin.
+MAX_PAGINAS_HISTORIAL = 50
 
 
 def fecha_valida(valor, etiqueta):
@@ -23,12 +28,20 @@ def fecha_valida(valor, etiqueta):
 
 
 def registrar(mcp, api):
+    async def _con_detalle(ruta, clave):
+        return [await api.leer("%s/%d" % (ruta, x[clave])) for x in await api.leer(ruta)]
+
     @mcp.tool(annotations=SOLO_LECTURA)
-    async def resumen():
-        """Panorama general de las finanzas: ciclo actual, ingresos y gastos del periodo (con variación frente al
-        anterior), ahorro, deuda de tarjetas, patrimonio neto, saldos por cuenta, gastos por categoría, actividad
-        reciente y lo que te deben o debes."""
-        return await api.leer("/resumen")
+    async def resumen(
+        id_ciclo: Annotated[
+            Optional[int],
+            Field(description="Para ver un ciclo anterior (id de `ciclos` o `id_anterior` del propio resumen)."),
+        ] = None,
+    ):
+        """Panorama general de las finanzas del ciclo actual o del que se pida: ingresos y gastos del periodo (con
+        variación frente al anterior), ahorro, deuda de tarjetas, patrimonio neto, saldos por cuenta, gastos por
+        categoría, actividad reciente, lo que te deben o debes y las reposiciones pendientes."""
+        return await api.leer("/resumen", id_ciclo=id_ciclo)
 
     @mcp.tool(annotations=SOLO_LECTURA)
     async def cuentas():
@@ -41,11 +54,18 @@ def registrar(mcp, api):
         desde: Fecha = None,
         hasta: Fecha = None,
         categoria: Annotated[Optional[str], Field(description="Nombre de la categoría para filtrar.")] = None,
-        limite: Annotated[int, Field(ge=1, le=200, description="Cuántos movimientos traer (máx. 200).")] = 30,
-        pagina: Annotated[int, Field(ge=0, description="Página, empezando en 0.")] = 0,
+        limite: Limite = 30,
+        pagina: Pagina = 0,
+        id_transaccion: Annotated[
+            Optional[int],
+            Field(description="Para ver un solo movimiento con sus movimientos de subcuenta vinculados."),
+        ] = None,
     ):
-        """Movimientos (ingresos, gastos, transferencias y pagos de tarjeta) del más reciente al más antiguo, con
-        cuentas y categoría ya resueltas. Se pueden filtrar por fechas y por categoría. Devuelve también el total."""
+        """Movimientos de dinero (ingresos, gastos, transferencias y pagos de tarjeta) del más reciente al más
+        antiguo, con cuentas y categoría ya resueltas. Se filtran por fechas y categoría. Devuelve también el total.
+        El historial interno de las subcuentas está en `movimientos_subcuenta`."""
+        if id_transaccion is not None:
+            return await api.leer("/movimientos-detalle/%d" % id_transaccion)
         id_categoria = None
         if categoria:
             lista = await api.leer("/categorias")
@@ -57,39 +77,96 @@ def registrar(mcp, api):
         )
 
     @mcp.tool(annotations=SOLO_LECTURA)
+    async def movimientos_subcuenta(
+        desde: Fecha = None,
+        hasta: Fecha = None,
+        subcuenta: Annotated[
+            Optional[str], Field(description="Solo los que entran o salen de esta subcuenta (nombre o id).")
+        ] = None,
+        limite: Limite = 30,
+        pagina: Pagina = 0,
+    ):
+        """Historial de movimientos de subcuentas (asignaciones, gastos, traspasos y reposiciones), del más reciente al
+        más antiguo, con el movimiento de dinero al que está vinculado cada uno, si lo hay."""
+        filtro = {"desde": fecha_valida(desde, "desde"), "hasta": fecha_valida(hasta, "hasta")}
+        if not subcuenta:
+            return await api.leer("/movimientos-subcuenta-detalle", **filtro, limite=limite, pagina=pagina)
+        datos = await api.leer("/movimientos-opciones")
+        todas = [(s["id_subcuenta"], "%s (%s)" % (s["nombre"], c["nombre"]), s["nombre"])
+                 for c in datos["cuentas"] for s in c["subcuentas"]]
+        nombres = [t[2] for t in todas]
+        # Se busca por el nombre solo; si se repite en dos cuentas, hay que elegir por «nombre (cuenta)» o id.
+        candidatas = [(i, corto if nombres.count(corto) == 1 else largo) for i, largo, corto in todas]
+        id_sub = elegir(subcuenta, candidatas, "las subcuentas")
+        coinciden, numero = [], 0
+        while numero < MAX_PAGINAS_HISTORIAL:
+            lote = await api.leer("/movimientos-subcuenta-detalle", **filtro, limite=200, pagina=numero)
+            coinciden += [m for m in lote["movimientos"]
+                          if id_sub in (m["id_subcuenta_origen"], m["id_subcuenta_destino"])]
+            numero += 1
+            if numero * 200 >= lote["total"]:
+                break
+        return {"total": len(coinciden), "movimientos": coinciden[pagina * limite:(pagina + 1) * limite]}
+
+    @mcp.tool(annotations=SOLO_LECTURA)
     async def analitica(
         id_ciclo: Annotated[Optional[int], Field(description="Id de un ciclo (de la herramienta `ciclos`). Si se omite, el actual.")] = None,
+        ciclos: Annotated[int, Field(ge=1, le=24, description="Cuántos ciclos anteriores comparar.")] = 6,
     ):
         """Análisis de un ciclo: historial de ciclos, promedios, tasa de ahorro, cobertura de días con tu ahorro, gastos
         por categoría y cuenta, gasto hormiga, metas con fecha estimada y hallazgos explicados. Todo calculado en el
-        servidor."""
-        return await api.leer("/analitica", id_ciclo=id_ciclo)
+        servidor. Para obtenerlo como archivo usa `exportar_analitica`."""
+        return await api.leer("/analitica", id_ciclo=id_ciclo, ciclos=ciclos)
 
     @mcp.tool(annotations=SOLO_LECTURA)
-    async def ciclos(limite: Annotated[int, Field(ge=1, le=60)] = 12):
-        """Ciclos de pago (fecha de inicio y fin) de la configuración principal, del más reciente al más antiguo, con
-        el ciclo actual marcado. Sirve para conocer los ids que acepta `analitica`."""
-        return await api.leer("/ciclos", limite=limite)
+    async def ciclos(
+        limite: Annotated[int, Field(ge=1, le=200)] = 12,
+        configuracion: Annotated[
+            Optional[str], Field(description="Otra configuración de ciclos (nombre o id). Por defecto, la principal.")
+        ] = None,
+    ):
+        """Configuraciones de ciclos de pago y los ciclos (inicio, fin, ajustado, actual) de la principal o la que se
+        pida, del más reciente al más antiguo. Incluye ciclos futuros ya generados. Sirve para conocer los ids que usan
+        `resumen`, `analitica` y `ajustar_ciclo`."""
+        configuraciones = await api.leer("/ciclos-config")
+        id_config = None
+        if configuracion:
+            id_config = elegir(configuracion, [(c["id_ciclo_config"], c["nombre"]) for c in configuraciones],
+                               "las configuraciones de ciclos")
+        datos = await api.leer("/ciclos", id_ciclo_config=id_config, limite=limite)
+        return {"configuraciones": configuraciones, **datos}
 
     @mcp.tool(annotations=SOLO_LECTURA)
-    async def obligaciones():
-        """Obligaciones con personas: lo que te deben, lo que debes, reposiciones pendientes y las ya liquidadas, con
-        monto, pendiente y concepto. Trae los ids que usan `liquidar_obligacion`."""
+    async def obligaciones(
+        id_obligacion: Annotated[
+            Optional[int], Field(description="Para ver una sola con su origen y todos sus pagos.")
+        ] = None,
+    ):
+        """Obligaciones: lo que te deben, lo que debes, reposiciones pendientes y las ya liquidadas, con monto,
+        pendiente y concepto. Trae los ids que usa `liquidar_obligaciones`."""
+        if id_obligacion is not None:
+            return await api.leer("/obligaciones-detalle/%d" % id_obligacion)
         return await api.leer("/obligaciones-detalle")
 
     @mcp.tool(annotations=SOLO_LECTURA)
     async def planes_recurrentes():
-        """Planes recurrentes (por ejemplo el reparto del sueldo): nombre, si están activos y cuántos destinos tienen."""
-        return await api.leer("/planes-detalle")
+        """Planes recurrentes (por ejemplo el reparto del sueldo) con todos sus destinos: cuenta, subcuenta, monto o
+        porcentaje, si están activos y sus ids. Para saber cuánto recibiría cada uno al ejecutarlo, usa la vista
+        previa de `ejecutar_plan`."""
+        return await _con_detalle("/planes-detalle", "id_plan")
 
     @mcp.tool(annotations=SOLO_LECTURA)
     async def financiamientos():
-        """Compras a cuotas: monto, cuotas, pagadas y próximas fechas de vencimiento."""
-        return await api.leer("/financiamientos-detalle")
+        """Compras a cuotas con todas sus cuotas: monto, vencimiento, si están pagadas, cuál es la próxima y sus ids."""
+        return await _con_detalle("/financiamientos-detalle", "id_financiamiento")
 
     @mcp.tool(annotations=SOLO_LECTURA)
     async def catalogos():
-        """Listas para identificar nombres e ids: cuentas (con subcuentas), categorías y personas."""
+        """Cuentas (con subcuentas), categorías (con descripción y cuántos movimientos tienen) y personas (con lo que
+        deben y se les debe). Sirve para identificar nombres e ids."""
         datos = await api.leer("/movimientos-opciones")
-        datos.pop("transacciones_recientes", None)
-        return datos
+        return {
+            "cuentas": datos["cuentas"],
+            "categorias": await api.leer("/categorias-detalle"),
+            "personas": (await api.leer("/personas-detalle"))["personas"],
+        }

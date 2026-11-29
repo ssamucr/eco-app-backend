@@ -1052,6 +1052,7 @@ def _ejecutar_plan(cursor, id_plan, datos):
         raise _rechazar(422, "Indica el monto a distribuir: el plan tiene destinos con porcentaje.")
 
     lineas = []
+    por_cuenta = {}
     total_transferido = Decimal(0)
     transacciones = 0
     for id_destino, id_cuenta, cuenta, tipo_cuenta, id_sub, subcuenta, monto_fijo, porcentaje in destinos:
@@ -1083,12 +1084,21 @@ def _ejecutar_plan(cursor, id_plan, datos):
                 movimiento += " + asignación"
         lineas.append({"id_destino": id_destino, "cuenta": cuenta, "subcuenta": subcuenta, "monto": _num(monto),
                        "movimiento": movimiento})
+        acumulado = por_cuenta.setdefault(
+            id_cuenta,
+            {"id_cuenta": id_cuenta, "cuenta": cuenta, "es_tarjeta": tipo_cuenta == TARJETA,
+             "es_origen": misma_cuenta, "destinos": 0, "total": Decimal(0)},
+        )
+        acumulado["destinos"] += 1
+        acumulado["total"] += monto
 
     saldo_origen = origen[2]
     return {
         "simulado": datos.simular,
         "cuenta_origen": origen[0],
         "lineas": lineas,
+        # Lo mismo, sumado por cuenta. En la de origen (es_origen) el dinero no sale: solo se asigna a subcuentas.
+        "cuentas": [{**c, "total": _num(c["total"])} for c in por_cuenta.values()],
         "total": _num(sum((Decimal(str(l["monto"])) for l in lineas), Decimal(0))),
         "total_transferido": _num(total_transferido),
         "saldo_origen": _num(saldo_origen),
@@ -3083,6 +3093,30 @@ def _ciclo_del_resumen(id_ciclo, hoy):
     return ciclo
 
 
+def _resumen_reposiciones():
+    """Lo que falta por reponer, en total y por el lugar donde se salda (normalmente una tarjeta)."""
+    filas = fetch_all(
+        "SELECT o.id_cuenta_destino_resolucion AS id_cuenta, c.nombre AS cuenta, e.monto_pendiente "
+        "FROM obligaciones o "
+        "JOIN vw_estado_obligaciones e ON e.id_obligacion = o.id_obligacion "
+        "JOIN cuentas c ON c.id_cuenta = o.id_cuenta_destino_resolucion "
+        "WHERE e.resuelta = 0 AND o.tipo = 'REPOSICION'"
+    )
+    cuentas = {}
+    for f in filas:
+        cuenta = cuentas.setdefault(
+            f["id_cuenta"], {"id_cuenta": f["id_cuenta"], "nombre": f["cuenta"], "total": Decimal(0), "cantidad": 0}
+        )
+        cuenta["total"] += f["monto_pendiente"]
+        cuenta["cantidad"] += 1
+    ordenadas = sorted(cuentas.values(), key=lambda c: c["total"], reverse=True)
+    return {
+        "total": _num(sum((c["total"] for c in ordenadas), Decimal(0))),
+        "cantidad": len(filas),
+        "cuentas": [{**c, "total": _num(c["total"])} for c in ordenadas],
+    }
+
+
 def _resumen_obligaciones():
     filas = fetch_all(
         "SELECT o.id_persona, COALESCE(p.nombre, 'Sin persona') AS nombre, o.tipo, "
@@ -3117,6 +3151,7 @@ def _resumen_obligaciones():
         (p for p in personas.values() if p["monto"] != 0), key=lambda p: abs(p["monto"]), reverse=True
     )
     return {
+        "reposiciones": _resumen_reposiciones(),
         "por_cobrar": _num(por_cobrar),
         "por_pagar": _num(por_pagar),
         "balance": _num(por_cobrar - por_pagar),
@@ -3139,7 +3174,8 @@ def obtener_resumen(id_ciclo: Optional[int] = None):
       totales son los del dia de su cierre.
     - Tarjetas: saldo/deuda segun vw_saldo_cuentas (salidas - entradas); negativo = saldo a favor.
     - gastos_por_categoria y actividad_reciente: solo lo ocurrido dentro del ciclo.
-    - obligaciones: solo POR_COBRAR / POR_PAGAR pendientes; monto > 0 te deben, < 0 les debes.
+    - obligaciones: POR_COBRAR / POR_PAGAR pendientes por persona (monto > 0 te deben, < 0 les debes) y, aparte,
+      `reposiciones` pendientes (no entran en el balance).
     """
     hoy = date.today()
     ciclo = _ciclo_del_resumen(id_ciclo, hoy)

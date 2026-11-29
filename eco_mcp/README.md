@@ -8,7 +8,7 @@ Vive en su propio paquete: `main.py`, `auth.py` y el resto de la API no lo conoc
 ```
 Claude ──HTTPS──► /mcp  (eco_mcp.asgi)
                    │  verifica el token OAuth (seguridad.py)
-                   │  herramientas (lectura.py / escritura.py)
+                   │  herramientas (lectura, escritura, planes, financiamientos, ciclos, exportar)
                    ▼
                   ClienteApi (api.py): llama a la API de Eco EN EL MISMO PROCESO con el mismo token
                    ▼
@@ -35,16 +35,48 @@ Mientras el proyecto de Supabase solo lo use Eco y haya un único usuario permit
 
 ## Herramientas
 
-Lectura: `resumen`, `cuentas`, `movimientos`, `analitica`, `ciclos`, `obligaciones`, `planes_recurrentes`,
-`financiamientos`, `catalogos`.
+Cada cosa se hace con una sola herramienta, para que no haya dos caminos que puedan confundirse.
 
-Escritura (todas en dos pasos: sin `confirmar` solo muestran una vista previa; con `confirmar=true` guardan):
-`registrar_gasto`, `registrar_ingreso`, `registrar_transferencia`, `pagar_tarjeta`, `crear_obligacion`,
-`liquidar_obligacion`. No hay herramientas para borrar ni editar. Un movimiento idéntico (mismo día, tipo, monto,
-cuentas y descripción) se rechaza para evitar duplicados por reintentos, salvo `permitir_duplicado=true`.
-`registrar_gasto` acepta `generar_reposicion=true` en gastos de tarjeta: crea además la obligación de reposición por el
-mismo monto (se salda luego con `liquidar_obligacion`, pagando la tarjeta desde una cuenta).
-`asignar_a_subcuenta` reparte saldo sin asignar de una cuenta (p. ej. un interés) a una de sus subcuentas; no mueve dinero entre cuentas.
+**Consulta (11):** `resumen` (también de ciclos anteriores), `cuentas`, `movimientos` (o uno solo con sus vínculos),
+`movimientos_subcuenta` (historial, filtrable por subcuenta), `analitica`, `exportar_analitica` (Excel o PDF),
+`ciclos` (con sus configuraciones), `obligaciones` (o una con sus pagos), `planes_recurrentes` (con destinos),
+`financiamientos` (con cuotas), `catalogos`.
+
+**Escritura (14):** todas en dos pasos: sin `confirmar` solo muestran una vista previa; con `confirmar=true` guardan.
+
+| Herramienta | Qué hace |
+|---|---|
+| `registrar_gasto` | Gasto, repartido entre varias subcuentas y con la obligación que genere (por cobrar, por pagar o reposición). |
+| `registrar_ingreso` | Ingreso, repartido entre subcuentas si se pide. |
+| `registrar_transferencia` | Entre cuentas propias (no tarjetas), con subcuentas de origen y destino. |
+| `pagar_tarjeta` | Abono libre a una tarjeta (no una reposición ni una cuota). |
+| `mover_subcuentas` | Asignar, traspasar, descontar o reponer saldo entre subcuentas de una cuenta. |
+| `crear_obligacion` | Obligación suelta con una persona. |
+| `liquidar_obligaciones` | Una (total o parcial) o varias a la vez; genera el movimiento de dinero. |
+| `ejecutar_plan` | Ejecuta un plan recurrente; la vista previa muestra cuánto recibe cada destino y cada cuenta. |
+| `guardar_plan` | Crea o edita un plan y sus destinos. |
+| `guardar_financiamiento` | Crea o edita un financiamiento. |
+| `guardar_cuota` | Agrega o edita una cuota. |
+| `pagar_cuota` | Paga una cuota (generando el pago, vinculando uno existente o solo marcándola). |
+| `guardar_config_ciclos` | Crea o edita una configuración de ciclos. |
+| `ajustar_ciclo` | Cambia las fechas de un periodo concreto. |
+
+**Lo que no hace, a propósito:** borrar cualquier cosa, deshacer pagos o liquidaciones, ni editar movimientos u
+obligaciones ya registrados; tampoco administra cuentas, categorías o personas. Eso se hace en la aplicación. Las que
+modifican datos existentes (`guardar_*`, `ajustar_ciclo`) van marcadas como destructivas para que el cliente pida
+aprobación. Al editar un plan nunca se pierde un destino: uno que ya no se use se desactiva, y cambiar su monto lo
+reemplaza por otro (la API no permite cambiar el monto de un destino existente).
+
+**Duplicados:** repetir algo idéntico el mismo día (movimiento, movimiento de subcuenta, pago parcial, ejecución de un
+plan o financiamiento) se rechaza, para que un reintento no lo registre dos veces; `permitir_duplicado=true` lo permite.
+
+### Enlaces de descarga
+
+`exportar_analitica` no puede entregar el archivo dentro de la respuesta, así que lo deja en memoria y devuelve un
+enlace a `/mcp/descargas/<clave>`. Ese enlace **no pide iniciar sesión** (lo abre el navegador). Lo protegen una clave
+aleatoria de 256 bits, 10 minutos de vigencia, 3 descargas como máximo y un tope de 5 archivos; nada va a disco ni a
+la base, y un reinicio del servicio los borra. Generarlo sí exige el login. La ruta queda en los registros de acceso
+del servidor.
 
 ## Variables de entorno
 
@@ -65,7 +97,7 @@ Contra una copia desechable de la base:
 ```bash
 ECO_AUTH_DESACTIVADA=1 ECO_MCP_SIN_AUTENTICACION=1 ECO_MCP_URL_PUBLICA=http://localhost:8000 \
   uvicorn eco_mcp.asgi:app --port 8000
-python -m eco_mcp.pruebas.probar_local        # herramientas + escrituras (limpia lo que crea)
+python -m eco_mcp.pruebas.probar_local        # las 25 herramientas (limpia lo que crea)
 python -m eco_mcp.pruebas.probar_seguridad    # verificador de tokens
 ```
 
