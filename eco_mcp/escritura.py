@@ -413,6 +413,52 @@ def registrar(mcp, api, config):
         return hecho("movimiento_subcuenta", texto, id_movimiento_subcuenta=creada.get("id_movimiento_subcuenta"))
 
     @mcp.tool(annotations=CREA)
+    async def crear_subcuenta(
+        cuenta: Annotated[str, Field(description="Cuenta a la que pertenecerá la subcuenta (nombre o id).")],
+        nombre: Annotated[str, Field(description="Nombre de la subcuenta (hasta 100 caracteres).", min_length=1, max_length=100)],
+        monto_inicial: Annotated[
+            float,
+            Field(ge=0, description="Cuánto de lo sin asignar de la cuenta se le asigna al crearla. 0 (por defecto): empieza vacía."),
+        ] = 0,
+        saldo_meta: Annotated[Optional[float], Field(ge=0, description="Meta de ahorro de la subcuenta, si tiene una.")] = None,
+        descripcion: Annotated[Optional[str], Field(description="Para qué es (opcional).", max_length=200)] = None,
+        confirmar: Confirmar = False,
+    ):
+        """Crea una subcuenta dentro de una cuenta. No mueve dinero entre cuentas: el monto inicial sale de lo que la
+        cuenta tiene sin asignar (para asignar más después usa `mover_subcuentas`). Una subcuenta no se puede pasar a
+        otra cuenta ni existe en tarjetas de crédito. Primero devuelve una vista previa; solo guarda con confirmar=true."""
+        cuentas, _, _ = await catalogos(api)
+        elegida = cuenta_por(cuenta, cuentas, excluir_tipos=(TARJETA,))
+        nombre = nombre.strip()
+        if not nombre:
+            raise ToolError("El nombre de la subcuenta es obligatorio.")
+        if any(normalizar(s["nombre"]) == normalizar(nombre) for s in elegida.get("subcuentas") or []):
+            raise ToolError(
+                "«%s» ya tiene una subcuenta llamada «%s». Usa otro nombre para no confundirlas." % (elegida["nombre"], nombre)
+            )
+        monto = round(monto_inicial, 2)
+        libre = float(elegida.get("sin_asignar") or 0)
+        if monto > libre + 0.005:
+            raise ToolError("En «%s» solo hay %s sin asignar." % (elegida["nombre"], dolares(max(libre, 0))))
+        texto = "Crear la subcuenta «%s» en «%s»" % (nombre, elegida["nombre"])
+        texto += (
+            " con %s asignados (quedarían %s sin asignar)" % (dolares(monto), dolares(libre - monto)) if monto > 0
+            else ", vacía"
+        )
+        if saldo_meta is not None:
+            texto += ", con meta de %s" % dolares(saldo_meta)
+        if descripcion:
+            texto += " — «%s»" % descripcion
+        if not confirmar:
+            return vista_previa(texto, subcuentas_actuales=[s["nombre"] for s in elegida.get("subcuentas") or []])
+        creada = await api.crear(
+            "/subcuentas",
+            {"id_cuenta": elegida["id_cuenta"], "nombre": nombre, "saldo": monto, "saldo_meta": saldo_meta,
+             "descripcion": descripcion},
+        )
+        return hecho("subcuenta_creada", texto, id_subcuenta=creada.get("id_subcuenta"), id_cuenta=elegida["id_cuenta"])
+
+    @mcp.tool(annotations=CREA)
     async def crear_obligacion(
         tipo: Annotated[
             Literal["POR_COBRAR", "POR_PAGAR"],

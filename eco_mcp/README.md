@@ -42,7 +42,7 @@ Cada cosa se hace con una sola herramienta, para que no haya dos caminos que pue
 `ciclos` (con sus configuraciones), `obligaciones` (o una con sus pagos), `planes_recurrentes` (con destinos),
 `financiamientos` (con cuotas), `catalogos`.
 
-**Escritura (14):** todas en dos pasos: sin `confirmar` solo muestran una vista previa; con `confirmar=true` guardan.
+**Escritura (15):** todas en dos pasos: sin `confirmar` solo muestran una vista previa; con `confirmar=true` guardan.
 
 | Herramienta | Qué hace |
 |---|---|
@@ -50,6 +50,7 @@ Cada cosa se hace con una sola herramienta, para que no haya dos caminos que pue
 | `registrar_ingreso` | Ingreso, repartido entre subcuentas si se pide. |
 | `registrar_transferencia` | Entre cuentas propias (no tarjetas), con subcuentas de origen y destino. |
 | `pagar_tarjeta` | Abono libre a una tarjeta (no una reposición ni una cuota). |
+| `crear_subcuenta` | Crear una subcuenta dentro de una cuenta (con monto inicial opcional, que sale de lo sin asignar). |
 | `mover_subcuentas` | Asignar, traspasar, descontar o reponer saldo entre subcuentas de una cuenta. |
 | `crear_obligacion` | Obligación suelta con una persona. |
 | `liquidar_obligaciones` | Una (total o parcial) o varias a la vez; genera el movimiento de dinero. |
@@ -97,7 +98,7 @@ Contra una copia desechable de la base:
 ```bash
 ECO_AUTH_DESACTIVADA=1 ECO_MCP_SIN_AUTENTICACION=1 ECO_MCP_URL_PUBLICA=http://localhost:8000 \
   uvicorn eco_mcp.asgi:app --port 8000
-python -m eco_mcp.pruebas.probar_local        # las 25 herramientas (limpia lo que crea)
+python -m eco_mcp.pruebas.probar_local        # las 26 herramientas (limpia lo que crea)
 python -m eco_mcp.pruebas.probar_seguridad    # verificador de tokens
 ```
 

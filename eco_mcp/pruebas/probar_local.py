@@ -28,7 +28,7 @@ fallos = []
 LECTURA = ["resumen", "cuentas", "movimientos", "movimientos_subcuenta", "analitica", "exportar_analitica", "ciclos",
            "obligaciones", "planes_recurrentes", "financiamientos", "catalogos"]
 CREAN = ["registrar_gasto", "registrar_ingreso", "registrar_transferencia", "pagar_tarjeta", "mover_subcuentas",
-         "crear_obligacion", "liquidar_obligaciones", "ejecutar_plan", "pagar_cuota"]
+         "crear_subcuenta", "crear_obligacion", "liquidar_obligaciones", "ejecutar_plan", "pagar_cuota"]
 EDITAN = ["guardar_plan", "guardar_financiamiento", "guardar_cuota", "guardar_config_ciclos", "ajustar_ciclo"]
 
 
@@ -73,6 +73,7 @@ def ids_actuales():
         "configs": sorted(x["id_ciclo_config"] for x in api("GET", "/ciclos-config")),
         "transacciones": todas_las_paginas("/movimientos-detalle", "id_transaccion"),
         "mov_sub": todas_las_paginas("/movimientos-subcuenta-detalle", "id_movimiento_subcuenta"),
+        "subcuentas": sorted(x["id_subcuenta"] for x in api("GET", "/subcuentas")),
     }
 
 
@@ -90,7 +91,7 @@ def restaurar(antes):
     rutas = (("liquidaciones", "/liquidaciones/%d"), ("obligaciones", "/obligaciones/%d"),
              ("financiamientos", "/financiamientos/%d"), ("planes", "/plan-recurrente/%d"),
              ("configs", "/ciclos-config/%d"), ("transacciones", "/transacciones/%d"),
-             ("mov_sub", "/movimientos-subcuenta/%d"))
+             ("mov_sub", "/movimientos-subcuenta/%d"), ("subcuentas", "/subcuentas/%d"))
     errores = {}
     for _ in range(6):  # algunos borrados solo se pueden despues de otros (saldos de subcuentas)
         ahora = ids_actuales()
@@ -269,6 +270,32 @@ async def probar_movimientos(t, a, a1, a2, b, b1, b2, tarjeta, persona):
     comprobar(len(una["liquidaciones"]) == 2, "obligaciones(id) trae sus pagos")
     await t.rechaza("ya liquidada rechazada", "liquidar_obligaciones", "ya está liquidada",
                     ids_obligacion=[cobro1], cuenta=a)
+
+
+async def probar_crear_subcuenta(t, a, b, tarjeta):
+    print("Crear subcuenta")
+    libre = cuenta(a)["sin_asignar"]
+    n_antes = len(cuenta(a)["subcuentas"])
+    vista, r = await t.dos_pasos("subcuenta con monto, meta y descripcion", "crear_subcuenta", cuenta=a,
+                                 nombre="Prueba MCP", monto_inicial=0.04, saldo_meta=5, descripcion="solo prueba")
+    nueva = next(s for s in cuenta(a)["subcuentas"] if s["nombre"] == "Prueba MCP")
+    comprobar(len(cuenta(a)["subcuentas"]) == n_antes + 1 and r["id_subcuenta"] == nueva["id_subcuenta"]
+              and r["id_cuenta"] == cuenta(a)["id_cuenta"], "queda asociada a la cuenta pedida")
+    comprobar(casi(nueva["saldo"], 0.04) and casi(cuenta(a)["sin_asignar"], libre - 0.04), "el monto sale de lo sin asignar")
+    comprobar(nueva["saldo_meta"] == 5 and nueva["descripcion"] == "solo prueba", "guarda la meta y la descripcion")
+    historial = await t("movimientos_subcuenta", subcuenta="Prueba MCP", limite=5)
+    comprobar(historial["total"] == 1, "deja la asignacion inicial en el historial")
+    await t.dos_pasos("subcuenta vacia", "crear_subcuenta", cuenta=b, nombre="Prueba MCP vacia")
+    vacia = next(s for s in cuenta(b)["subcuentas"] if s["nombre"] == "Prueba MCP vacia")
+    comprobar(casi(vacia["saldo"], 0), "sin monto empieza en cero")
+    await t.rechaza("nombre repetido en la cuenta rechazado", "crear_subcuenta", "ya tiene una subcuenta", cuenta=a,
+                    nombre="  prueba mcp ")
+    await t.rechaza("monto mayor a lo sin asignar rechazado", "crear_subcuenta", "sin asignar", cuenta=a,
+                    nombre="Prueba grande", monto_inicial=999999)
+    await t.rechaza("nombre vacio rechazado", "crear_subcuenta", "", cuenta=a, nombre="   ")
+    await t.rechaza("tarjeta no admite subcuentas", "crear_subcuenta", "", cuenta=tarjeta, nombre="Prueba tarjeta")
+    await t.rechaza("cuenta inexistente rechazada", "crear_subcuenta", "Opciones", cuenta="no existe xyz", nombre="x")
+    await t.rechaza("monto negativo rechazado", "crear_subcuenta", "", cuenta=a, nombre="Prueba neg", monto_inicial=-1)
 
 
 async def probar_subcuentas(t, a, a1, a2, tarjeta):
@@ -495,8 +522,8 @@ async def main():
     async with Client(BASE + "/mcp") as cliente:
         t = Probador(cliente)
         herramientas = {h.name: h for h in await cliente.list_tools()}
-        comprobar(set(LECTURA + CREAN + EDITAN) == set(herramientas) and len(herramientas) == 25,
-                  "estan exactamente las 25 herramientas previstas")
+        comprobar(set(LECTURA + CREAN + EDITAN) == set(herramientas) and len(herramientas) == 26,
+                  "estan exactamente las 26 herramientas previstas")
         comprobar(all(herramientas[n].annotations.read_only_hint for n in LECTURA), "las de lectura son readOnly")
         comprobar(all(not herramientas[n].annotations.read_only_hint and not herramientas[n].annotations.destructive_hint
                       for n in CREAN), "las que crean no son readOnly ni destructivas")
@@ -529,6 +556,7 @@ async def main():
             await t.rechaza("monto negativo rechazado", "registrar_ingreso", "", cuenta=a, monto=-5)
             await probar_movimientos(t, a, a1, a2, b, b1, b2, tarjeta, persona)
             await probar_subcuentas(t, a, a1, a2, tarjeta)
+            await probar_crear_subcuenta(t, a, b, tarjeta)
             await probar_planes(t, a, a1, a2, b, b1, tarjeta)
             await probar_financiamientos(t, a, a1, tarjeta)
             await probar_ciclos(t)
