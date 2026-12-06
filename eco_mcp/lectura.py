@@ -141,12 +141,21 @@ def registrar(mcp, api):
         id_obligacion: Annotated[
             Optional[int], Field(description="Para ver una sola con su origen y todos sus pagos.")
         ] = None,
+        incluir_liquidadas: Annotated[
+            bool, Field(description="true agrega la lista de las ya liquidadas (es larga: todo el historial).")
+        ] = False,
     ):
-        """Obligaciones: lo que te deben, lo que debes, reposiciones pendientes y las ya liquidadas, con monto,
-        pendiente y concepto. Trae los ids que usa `liquidar_obligaciones`."""
+        """Obligaciones pendientes: lo que te deben, lo que debes y las reposiciones, con monto, pendiente y concepto.
+        Por defecto no trae las ya liquidadas (solo cuántas son); pídelas con incluir_liquidadas=true. Trae los ids que
+        usa `liquidar_obligaciones`."""
         if id_obligacion is not None:
             return await api.leer("/obligaciones-detalle/%d" % id_obligacion)
-        return await api.leer("/obligaciones-detalle")
+        datos = await api.leer("/obligaciones-detalle")
+        if incluir_liquidadas:
+            return datos
+        liquidadas = datos.pop("liquidadas")
+        return {**datos, "liquidadas_total": len(liquidadas),
+                "nota": "Las liquidadas no se incluyen; usa incluir_liquidadas=true para verlas."}
 
     @mcp.tool(annotations=SOLO_LECTURA)
     async def planes_recurrentes():
@@ -157,8 +166,13 @@ def registrar(mcp, api):
 
     @mcp.tool(annotations=SOLO_LECTURA)
     async def financiamientos():
-        """Compras a cuotas con todas sus cuotas: monto, vencimiento, si están pagadas, cuál es la próxima y sus ids."""
-        return await _con_detalle("/financiamientos-detalle", "id_financiamiento")
+        """Compras a cuotas con todas sus cuotas: monto, vencimiento, si están pagadas, cuál es la próxima y sus ids.
+        Responde siempre con `total` y la lista `financiamientos`; si no hay ninguno, `total` es 0 y trae un aviso."""
+        lista = await _con_detalle("/financiamientos-detalle", "id_financiamiento")
+        respuesta = {"total": len(lista), "financiamientos": lista}
+        if not lista:
+            respuesta["aviso"] = "No hay financiamientos registrados."
+        return respuesta
 
     @mcp.tool(annotations=SOLO_LECTURA)
     async def catalogos():

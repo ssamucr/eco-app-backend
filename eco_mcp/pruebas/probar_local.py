@@ -17,7 +17,10 @@ import urllib.request
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
+from datetime import datetime, timedelta, timezone
+
 from eco_mcp.exportar import Almacen
+from fechas import fecha_hoy
 
 BASE = "http://localhost:8000"
 # Para las llamadas directas: en Windows `localhost` prueba primero IPv6 y cada peticion perderia ~2 s.
@@ -264,7 +267,11 @@ async def probar_movimientos(t, a, a1, a2, b, b1, b2, tarjeta, persona):
     _, r = await t.dos_pasos("liquidar dos a la vez", "liquidar_obligaciones", ids_obligacion=[cobro1, cobro2],
                              cuenta=a, fecha=FECHA)
     comprobar(r["obligaciones"] == 2 and casi(r["total"], 0.11), "lote: 2 obligaciones por lo pendiente (0.11)")
-    todas = await t("obligaciones")
+    pendientes = await t("obligaciones")
+    comprobar("liquidadas" not in pendientes and pendientes["liquidadas_total"] >= 2
+              and not {cobro1, cobro2} & {x["id_obligacion"] for k in ("te_deben", "debes", "reposiciones") for x in pendientes[k]},
+              "obligaciones por defecto no trae las liquidadas, solo cuantas son")
+    todas = await t("obligaciones", incluir_liquidadas=True)
     comprobar({cobro1, cobro2} <= {x["id_obligacion"] for x in todas["liquidadas"]}, "ambas quedan liquidadas")
     una = await t("obligaciones", id_obligacion=cobro2)
     comprobar(len(una["liquidaciones"]) == 2, "obligaciones(id) trae sus pagos")
@@ -424,7 +431,8 @@ async def probar_financiamientos(t, a, a1, tarjeta):
     cuarta = next(c for c in fin()["cuotas"] if c["numero_cuota"] == 4)
     comprobar(casi(cuarta["monto"], 0.03) and cuarta["fecha_vencimiento"] == "2026-05-03", "cuota editada")
     listado = await t("financiamientos")
-    comprobar(any(len(f.get("cuotas", [])) == 4 for f in listado), "financiamientos trae las cuotas")
+    comprobar(listado["total"] == len(listado["financiamientos"]) >= 1
+              and any(len(f.get("cuotas", [])) == 4 for f in listado["financiamientos"]), "financiamientos trae las cuotas")
 
     await t.rechaza("pagar sin decir como rechazado", "pagar_cuota", "exactamente una", financiamiento="Prueba MCP fin")
     await t.rechaza("pagar sin tarjeta conocida rechazado", "pagar_cuota", "indica la tarjeta",
@@ -537,14 +545,19 @@ async def main():
         print("Lectura")
         for nombre in [n for n in LECTURA if n != "exportar_analitica"]:
             r = await cliente.call_tool(nombre, {})
-            vacio_valido = nombre in ("financiamientos",)  # sin cuotas registradas la lista es []
-            comprobar(not r.is_error and (vacio_valido or bool(datos(r))), "%s responde bien" % nombre)
+            comprobar(not r.is_error and bool(datos(r)), "%s responde bien" % nombre)
         comprobar(len((await t("movimientos", limite=3, desde="2020-01-01"))["movimientos"]) == 3,
                   "movimientos respeta el limite")
         await t.rechaza("fecha mala -> error claro", "movimientos", "AAAA-MM-DD", desde="ayer")
         catalogo = await t("catalogos")
         comprobar("movimientos" in catalogo["categorias"][0] and "por_cobrar" in catalogo["personas"][0],
                   "catalogos trae el detalle de categorias y personas")
+
+        comprobar(fecha_hoy() == (datetime.now(timezone.utc) - timedelta(hours=5)).date(),
+                  "la fecha de hoy de la API es la de Panama (UTC-5), no la del servidor")
+        vacio = await t("financiamientos")
+        comprobar(vacio["total"] == len(vacio["financiamientos"]) and ("aviso" in vacio) == (vacio["total"] == 0),
+                  "financiamientos siempre responde con total y avisa si no hay ninguno")
 
         instantanea = estado()
         try:

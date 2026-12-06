@@ -4,6 +4,7 @@ from datetime import date, datetime
 from typing import Optional
 
 from fastapi.responses import Response
+from fechas import fecha_hoy
 
 from analitica import DIAS_SEMANA, construir_analitica
 from main import SALDO_INICIAL, _cuentas_detalle, _rechazar, app, fetch_all
@@ -265,7 +266,7 @@ def _pdf(d, secciones):
         canvas.restoreState()
 
     historia = [Paragraph("Eco · Analítica", titulo),
-                Paragraph("%s · ciclo «%s» · generado el %s" % (_rango(d["ciclo"]), d["ciclo"]["config"], date.today().strftime("%d/%m/%Y")), sub)]
+                Paragraph("%s · ciclo «%s» · generado el %s" % (_rango(d["ciclo"]), d["ciclo"]["config"], fecha_hoy().strftime("%d/%m/%Y")), sub)]
 
     def grafica_ciclos():
         h = d["historial"]

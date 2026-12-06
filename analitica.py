@@ -5,6 +5,8 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional
 
+from fechas import fecha_hoy
+
 from main import (
     SALDO_INICIAL,
     TARJETA,
@@ -608,7 +610,7 @@ def _insights(ciclo, kpis, categorias, ritmo, hormiga, patrones, situacion, deud
 # ---------- ensamblado ----------
 
 def construir_analitica(id_ciclo=None, ciclos=6):
-    hoy = date.today()
+    hoy = fecha_hoy()
     cantidad = min(max(ciclos, 2), 24)
     ciclo = _ciclo_seleccionado(id_ciclo, hoy)
     primera = _primera_fecha(hoy)

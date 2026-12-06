@@ -39,7 +39,7 @@ Cada cosa se hace con una sola herramienta, para que no haya dos caminos que pue
 
 **Consulta (11):** `resumen` (también de ciclos anteriores), `cuentas`, `movimientos` (o uno solo con sus vínculos),
 `movimientos_subcuenta` (historial, filtrable por subcuenta), `analitica`, `exportar_analitica` (Excel o PDF),
-`ciclos` (con sus configuraciones), `obligaciones` (o una con sus pagos), `planes_recurrentes` (con destinos),
+`ciclos` (con sus configuraciones), `obligaciones` (pendientes; las liquidadas solo si se piden, o una con sus pagos), `planes_recurrentes` (con destinos),
 `financiamientos` (con cuotas), `catalogos`.
 
 **Escritura (15):** todas en dos pasos: sin `confirmar` solo muestran una vista previa; con `confirmar=true` guardan.

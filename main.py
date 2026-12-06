@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from auth import exigir_usuario
 from db import get_connection
+from fechas import fecha_hoy
 from schemas import (
     CalendarioFinanciamiento,
     Categoria,
@@ -176,7 +177,7 @@ def _movimiento_subcuenta(cursor, monto, origen, destino, descripcion, id_transa
         "INSERT INTO movimientos_subcuenta "
         "(fecha, tipo, monto, id_subcuenta_origen, id_subcuenta_destino, descripcion, "
         "id_transaccion_relacionada) VALUES (?, 'ASIGNACION', ?, ?, ?, ?, ?)",
-        (date.today(), monto, origen, destino, descripcion, id_transaccion),
+        (fecha_hoy(), monto, origen, destino, descripcion, id_transaccion),
     )
 
 
@@ -499,7 +500,7 @@ def crear_cuenta(cuenta: CuentaNueva):
             cursor.execute(
                 "INSERT INTO transacciones (fecha, tipo, monto, id_cuenta_origen, id_cuenta_destino, descripcion) "
                 "VALUES (?, ?, ?, ?, ?, 'Saldo inicial') RETURNING id_transaccion",
-                (date.today(), inicial[0], inicial[3], inicial[1], inicial[2]),
+                (fecha_hoy(), inicial[0], inicial[3], inicial[1], inicial[2]),
             )
             id_transaccion = cursor.fetchone()[0]
 
@@ -2605,7 +2606,7 @@ def _generar_ciclos(cursor, id_config):
     if not config["dias"]:
         return
     dias, ajuste = config["dias"], config["ajuste_fin_semana"]
-    hoy = date.today()
+    hoy = fecha_hoy()
     cursor.execute("SELECT MIN(fecha) FROM transacciones")
     primera = cursor.fetchone()[0] or hoy
     objetivo = hoy + timedelta(days=DIAS_ADELANTE)
@@ -2682,7 +2683,7 @@ def _config_ciclos_detalle(id_config=None):
     dias = {}
     for d in fetch_all("SELECT id_ciclo_config, dia FROM ciclo_config_dia ORDER BY dia"):
         dias.setdefault(d["id_ciclo_config"], []).append(d["dia"])
-    hoy = date.today()
+    hoy = fecha_hoy()
     for c in configs:
         c["es_principal"], c["activo"] = bool(c["es_principal"]), bool(c["activo"])
         c["dias"] = dias.get(c["id_ciclo_config"], [])
@@ -2742,7 +2743,7 @@ def actualizar_config_ciclos(id_config: int, datos: CicloConfig):
         if dias != anterior["dias"] or datos.ajuste_fin_semana != anterior["ajuste_fin_semana"]:
             _guardar_dias(cursor, id_config, dias)
             # El historial se conserva; el ciclo actual y los futuros se vuelven a calcular con la regla nueva.
-            cursor.execute("DELETE FROM ciclo WHERE id_ciclo_config = ? AND fecha_fin >= ?", (id_config, date.today()))
+            cursor.execute("DELETE FROM ciclo WHERE id_ciclo_config = ? AND fecha_fin >= ?", (id_config, fecha_hoy()))
         _generar_ciclos(cursor, id_config)
     return _config_ciclos_detalle(id_config)[0]
 
@@ -2759,7 +2760,7 @@ def eliminar_config_ciclos(id_config: int):
 
 
 def _ciclos_detalle(filtro, parametros, tope=None):
-    hoy = date.today()
+    hoy = fecha_hoy()
     ciclos = fetch_all(
         "SELECT c.id_ciclo, c.id_ciclo_config, cfg.nombre AS config, c.fecha_inicio, c.fecha_fin, "
         "c.ajustado, (SELECT p.id_ciclo FROM ciclo p WHERE p.id_ciclo_config = c.id_ciclo_config "
@@ -2805,7 +2806,7 @@ def obtener_ciclo_actual(id_ciclo_config: Optional[int] = None):
     id_config = id_ciclo_config if id_ciclo_config is not None else _config_principal()
     if id_config is None:
         return None
-    hoy = date.today()
+    hoy = fecha_hoy()
     ciclos = _ciclos_detalle(
         "WHERE c.id_ciclo_config = ? AND c.fecha_inicio <= ? AND c.fecha_fin >= ? ", (id_config, hoy, hoy)
     )
@@ -3177,7 +3178,7 @@ def obtener_resumen(id_ciclo: Optional[int] = None):
     - obligaciones: POR_COBRAR / POR_PAGAR pendientes por persona (monto > 0 te deben, < 0 les debes) y, aparte,
       `reposiciones` pendientes (no entran en el balance).
     """
-    hoy = date.today()
+    hoy = fecha_hoy()
     ciclo = _ciclo_del_resumen(id_ciclo, hoy)
     cuentas = fetch_all(
         "SELECT c.id_cuenta, c.nombre, c.entidad, c.tipo, c.limite_credito, s.saldo_calculado AS saldo "
